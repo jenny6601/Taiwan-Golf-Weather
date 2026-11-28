@@ -57,6 +57,28 @@ def wait_for_request_slot():
         _LAST_REQUEST_AT = time.monotonic()
 
 
+def validate_core_model_coverage(courses, forecast_date):
+    if len(courses) != 57:
+        raise RuntimeError(f"Cache has only {len(courses)}/57 courses; refusing to publish")
+    insufficient = []
+    coverage = {}
+    for name, entry in courses.items():
+        rows_by_model = entry.get("dates", {}).get(forecast_date, {}).get("modelRows", {})
+        available = [label for label, _ in MODELS
+                     if len(rows_by_model.get(label, [])) >= 9]
+        coverage[name] = available
+        if len(available) < 5:
+            insufficient.append(f"{name}={len(available)}/6")
+    if insufficient:
+        raise RuntimeError(
+            "Refusing to publish incomplete forecast cache: fewer than 5/6 core "
+            "models with at least 9 daytime hours for "
+            + ", ".join(insufficient[:12])
+            + (f"; and {len(insufficient)-12} more courses" if len(insufficient) > 12 else "")
+        )
+    return coverage
+
+
 def courses_from_html():
     source = HTML.read_text(encoding="utf-8")
     match = re.search(r"const taiwanCourses\s*=\s*(\[.*?\]);", source, re.S)
@@ -240,33 +262,13 @@ def main():
         cache["errors"].append(f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} courses; previous AIFS data retained where available")
 
     today_key = today.isoformat()
-    if len(cache["courses"]) != 57:
-        raise RuntimeError(f"Cache has only {len(cache['courses'])}/57 courses; refusing to publish")
-
-    # A file per course is not proof of a usable multi-model forecast. Require
-    # at least five of six core models, each with >=9 daytime hourly rows,
-    # for every course on the current forecast date. Reject incomplete candidates
-    # before touching the previous published cache.
-    insufficient = []
-    for name, entry in cache["courses"].items():
-        rows_by_model = entry.get("dates", {}).get(today_key, {}).get("modelRows", {})
-        available = [label for label, _ in MODELS
-                     if len(rows_by_model.get(label, [])) >= 9]
-        if len(available) < 5:
-            insufficient.append(f"{name}={len(available)}/6")
-    if insufficient:
-        raise RuntimeError(
-            "Refusing to publish incomplete forecast cache: fewer than 5/6 core "
-            "models with at least 9 daytime hours for "
-            + ", ".join(insufficient[:12])
-            + (f"; and {len(insufficient)-12} more courses" if len(insufficient) > 12 else "")
-        )
+    coverage = validate_core_model_coverage(cache["courses"], today_key)
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")),
                       encoding="utf-8")
     aifs_status = "refreshed" if refresh_aifs and aifs_success == len(courses) else "reused"
-    print(f"Forecast cache written: {len(cache['courses'])}/{len(courses)} courses; "
+    print(f"Forecast cache written: {len(coverage)}/{len(courses)} courses; "
           f"minimum core-model coverage=5/6; AIFS={aifs_status} "
           f"({cache['model_generated_at'].get('ECMWF AIFS', 'not yet available')}); "
           f"{len(cache['errors'])} errors; generated_at={generated_at}")
