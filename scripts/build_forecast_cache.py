@@ -271,7 +271,7 @@ def main():
     print(f"Forecast cache written: {len(coverage)}/{len(courses)} courses; "
           f"minimum core-model coverage=5/6; AIFS={aifs_status} "
           f"({cache['model_generated_at'].get('ECMWF AIFS', 'not yet available')}); "
-          f"{len(cache['errors'])} errors; generated_at={generated_at}")
+          f"{len(cache['errors'])} errors; generated_at={now_iso}")
 
 if __name__ == "__main__":
     main()
