@@ -133,7 +133,7 @@ def rows_by_date_from_hourly(hourly):
             values = hourly.get(key)
             return values[i] if isinstance(values, list) and i < len(values) else None
 
-        rows_by_date.setdefault(date, []).append({
+        row = {
             "time": clock, "available": True,
             "temp": val("temperature_2m"),
             "feel": val("apparent_temperature"),
@@ -145,7 +145,13 @@ def rows_by_date_from_hourly(hourly):
             "dir": val("wind_direction_10m"),
             "rh": val("relative_humidity_2m"),
             "cloud": val("cloud_cover"), "uv": val("uv_index"),
-        })
+        }
+        # Do not store artificial hourly rows when the selected model has no
+        # actual data at this forecast lead. Partial rows remain available
+        # for field-level fusion, but do not satisfy the core coverage gate.
+        if not any(row.get(field) is not None for field in CORE_VALID_FIELDS):
+            continue
+        rows_by_date.setdefault(date, []).append(row)
     return rows_by_date
 
 
