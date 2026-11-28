@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: controlled-forecast-cache-validation
+  group: controlled-forecast-cache-validation-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
