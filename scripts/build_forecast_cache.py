@@ -57,7 +57,7 @@ def wait_for_request_slot():
         _LAST_REQUEST_AT = time.monotonic()
 
 
-CORE_VALID_FIELDS = ("temp", "mm", "wind", "rh", "code")
+CORE_VALID_FIELDS = ("temp", "feel", "mm", "wind", "dir", "rh", "code")
 
 
 def valid_day_rows(rows):
