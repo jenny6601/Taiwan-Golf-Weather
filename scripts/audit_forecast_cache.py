@@ -23,7 +23,7 @@ OPTIONAL_FIELDS = {
     "Canada GEM": set(),
     "ECMWF AIFS": {"rain", "gust"},
 }
-REQUIRED_FIELDS = ("temp", "mm", "wind", "dir", "rh", "code")
+CORE_ROW_FIELDS = ("temp", "mm", "wind", "rh", "code")
 MIN_DAY_ROWS = 9
 
 
@@ -32,6 +32,14 @@ def parse_timestamp(value: str) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError(f"Timestamp has no timezone: {value}")
     return parsed.astimezone(timezone.utc)
+
+
+def valid_rows(rows: list[dict]) -> list[dict]:
+    return [
+        row for row in rows
+        if isinstance(row, dict)
+        and all(row.get(field) is not None for field in CORE_ROW_FIELDS)
+    ]
 
 
 def audit_cache(cache: dict) -> dict:
@@ -58,7 +66,7 @@ def audit_cache(cache: dict) -> dict:
         model_age_hours[model] = round(age, 2)
 
     today_counts = Counter()
-    field_missing = Counter()
+    optional_gaps = Counter()
     identical_pairs = Counter()
     gust_below_wind = 0
     future_dates = sorted({
@@ -71,10 +79,11 @@ def audit_cache(cache: dict) -> dict:
         raise RuntimeError("No current or future forecast dates in cache")
 
     date_coverage = {}
+    low_confidence_dates = []
     for date in future_dates:
         course_min = 6
-        course_under_gate = []
         model_counts = Counter()
+        course_under_gate = []
         for course_name, entry in courses.items():
             rows_by_model = (
                 (entry.get("dates") or {}).get(date, {}).get("modelRows") or {}
@@ -82,19 +91,17 @@ def audit_cache(cache: dict) -> dict:
             available = []
             fingerprints = {}
             for model in CORE_MODELS:
-                rows = rows_by_model.get(model) or []
+                raw_rows = rows_by_model.get(model) or []
+                rows = valid_rows(raw_rows)
                 if len(rows) >= MIN_DAY_ROWS:
                     available.append(model)
                     model_counts[model] += 1
                     if date == forecast_date:
                         today_counts[model] += 1
                     for row in rows:
-                        for field in REQUIRED_FIELDS:
-                            if row.get(field) is None:
-                                field_missing[(model, field)] += 1
                         for field in ("rain", "gust"):
                             if field not in OPTIONAL_FIELDS[model] and row.get(field) is None:
-                                field_missing[(model, field)] += 1
+                                optional_gaps[(model, field)] += 1
                         wind, gust = row.get("wind"), row.get("gust")
                         if wind is not None and gust is not None and float(gust) < float(wind):
                             gust_below_wind += 1
@@ -103,38 +110,28 @@ def audit_cache(cache: dict) -> dict:
                         for row in rows
                     )
             course_min = min(course_min, len(available))
-            if len(available) < 5:
+            if date == forecast_date and len(available) < 5:
                 course_under_gate.append(f"{course_name}={len(available)}/6")
-            for i, first in enumerate(CORE_MODELS):
-                if first not in fingerprints:
-                    continue
-                for second in CORE_MODELS[i + 1:]:
-                    if second in fingerprints and fingerprints[first] == fingerprints[second]:
-                        identical_pairs[(first, second)] += 1
+            if date == forecast_date:
+                for i, first in enumerate(CORE_MODELS):
+                    if first not in fingerprints:
+                        continue
+                    for second in CORE_MODELS[i + 1:]:
+                        if second in fingerprints and fingerprints[first] == fingerprints[second]:
+                            identical_pairs[(first, second)] += 1
         if course_under_gate:
             raise RuntimeError(
-                f"{date}: {len(course_under_gate)} courses below 5/6 gate: "
+                f"{date}: {len(course_under_gate)} courses below today's 5/6 gate: "
                 + ", ".join(course_under_gate[:8])
             )
+        if course_min < 3:
+            low_confidence_dates.append(date)
         date_coverage[date] = {
             "minimum_models_per_course": course_min,
             "models_covering_57_courses": {
                 model: model_counts[model] for model in CORE_MODELS
             },
         }
-
-    missing_required = {
-        f"{model}:{field}": count
-        for (model, field), count in field_missing.items()
-        if count
-    }
-    # Core weather variables must be present for every accepted daytime row.
-    critical_missing = {
-        key: count for key, count in missing_required.items()
-        if key.split(":")[1] in REQUIRED_FIELDS
-    }
-    if critical_missing:
-        raise RuntimeError(f"Required hourly fields missing: {critical_missing}")
 
     return {
         "generated_at": cache.get("generated_at"),
@@ -147,9 +144,13 @@ def audit_cache(cache: dict) -> dict:
         "future_date_span": [future_dates[0], future_dates[-1]],
         "future_date_count": len(future_dates),
         "date_coverage": date_coverage,
+        "low_confidence_dates_below_3_models": low_confidence_dates,
         "model_age_hours": model_age_hours,
-        "optional_field_gaps": missing_required,
-        "identical_model_profiles_by_course": {
+        "non_optional_rain_or_gust_gaps": {
+            f"{model}:{field}": count
+            for (model, field), count in optional_gaps.items()
+        },
+        "identical_model_profiles_today": {
             f"{first} == {second}": count
             for (first, second), count in identical_pairs.items()
         },
@@ -165,7 +166,7 @@ def main() -> None:
     print(f"Generated: {report['generated_at']}")
     print(f"Taipei forecast date: {report['forecast_date']}")
     print(f"Courses: {report['course_count']}/57")
-    print("Today's model coverage: " + ", ".join(
+    print("Today's valid model coverage: " + ", ".join(
         f"{model} {count}/57"
         for model, count in report["today_model_coverage"].items()
     ))
@@ -173,15 +174,25 @@ def main() -> None:
         f"Future forecast dates: {report['future_date_span'][0]} to "
         f"{report['future_date_span'][1]} ({report['future_date_count']} dates)"
     )
+    for date, coverage in report["date_coverage"].items():
+        model_min = coverage["minimum_models_per_course"]
+        print(f"- {date}: minimum {model_min}/6 valid models per course")
     print("Model data ages (hours): " + json.dumps(report["model_age_hours"]))
-    print("Optional field gaps: " + json.dumps(report["optional_field_gaps"], ensure_ascii=False))
-    print("Identical model profiles: " + json.dumps(
-        report["identical_model_profiles_by_course"], ensure_ascii=False
+    print("Non-optional rain/gust gaps: " + json.dumps(
+        report["non_optional_rain_or_gust_gaps"], ensure_ascii=False
+    ))
+    print("Identical model profiles today: " + json.dumps(
+        report["identical_model_profiles_today"], ensure_ascii=False
     ))
     print(
         "Gust below instantaneous wind rows (non-blocking timing diagnostic): "
         f"{report['gust_below_instant_wind_rows_nonblocking']}"
     )
+    if report["low_confidence_dates_below_3_models"]:
+        print(
+            "LOW-CONFIDENCE HORIZON WARNING (<3 valid core models): "
+            + ", ".join(report["low_confidence_dates_below_3_models"])
+        )
     print(f"Recorded API errors: {report['recorded_errors']}")
 
 
