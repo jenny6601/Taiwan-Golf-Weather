@@ -23,7 +23,7 @@ OPTIONAL_FIELDS = {
     "Canada GEM": set(),
     "ECMWF AIFS": {"rain", "gust"},
 }
-CORE_ROW_FIELDS = ("temp", "mm", "wind", "rh", "code")
+CORE_ROW_FIELDS = ("temp", "feel", "mm", "wind", "dir", "rh", "code")
 MIN_DAY_ROWS = 9
 
 
