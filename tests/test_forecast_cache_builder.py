@@ -1,3 +1,4 @@
+import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -16,6 +17,11 @@ class CoreModelCoverageTests(unittest.TestCase):
             }
             for i in range(count)
         }
+
+    def test_builder_completion_summary_uses_defined_timestamp(self):
+        source = inspect.getsource(builder.main)
+        self.assertIn("generated_at={now_iso}", source)
+        self.assertNotIn("generated_at={generated_at}", source)
 
     def test_rejects_aifs_only_cache(self):
         courses = self.make_courses(["ECMWF AIFS"])
