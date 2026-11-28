@@ -8,6 +8,7 @@ import concurrent.futures
 import datetime as dt
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -39,6 +40,21 @@ HOURLY = ",".join([
 ])
 SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "Taiwan-Golf-Weather-V32.2/1.0"})
+
+# Open-Meteo public endpoints return HTTP 429 when hundreds of requests are
+# launched in a burst. Serialize request starts and honor Retry-After.
+REQUEST_INTERVAL_SECONDS = 0.8
+_REQUEST_LOCK = threading.Lock()
+_LAST_REQUEST_AT = 0.0
+
+def wait_for_request_slot():
+    global _LAST_REQUEST_AT
+    with _REQUEST_LOCK:
+        now = time.monotonic()
+        delay = REQUEST_INTERVAL_SECONDS - (now - _LAST_REQUEST_AT)
+        if delay > 0:
+            time.sleep(delay)
+        _LAST_REQUEST_AT = time.monotonic()
 
 
 def courses_from_html():
@@ -76,11 +92,23 @@ def fetch_model(course, label, model):
         ]
     last = None
     for hourly_fields in hourly_options:
-      for attempt in range(2):
+      for attempt in range(3):
         try:
             params = {**base_params, "hourly": hourly_fields}
+            wait_for_request_slot()
             response = SESSION.get("https://api.open-meteo.com/v1/forecast",
                                    params=params, timeout=35)
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After", "")
+                try:
+                    delay = float(retry_after)
+                except (TypeError, ValueError):
+                    delay = min(60.0, 10.0 * (2 ** attempt))
+                last = RuntimeError(f"HTTP 429 rate limit; retrying after {delay:.1f}s")
+                if attempt < 2:
+                    time.sleep(max(1.0, min(delay, 60.0)))
+                    continue
+                response.raise_for_status()
             response.raise_for_status()
             data = response.json()
             hourly = data.get("hourly") or {}
@@ -180,7 +208,7 @@ def main():
 
     models_to_fetch = [x for x in MODELS if x[1] != AIFS_MODEL_ID or refresh_aifs]
     jobs = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         for course in courses:
             try:
                 lat, lon = float(course["lat"]), float(course["lon"])
@@ -212,19 +240,36 @@ def main():
         cache["errors"].append(f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} courses; previous AIFS data retained where available")
 
     today_key = today.isoformat()
-    usable = sum(1 for c in cache["courses"].values()
-                 if len(c["dates"].get(today_key, {}).get("modelRows", {})) > 0)
-    if usable == 0:
-        raise RuntimeError("No course returned usable forecast data; refusing to publish empty cache")
+    if len(cache["courses"]) != 57:
+        raise RuntimeError(f"Cache has only {len(cache['courses'])}/57 courses; refusing to publish")
+
+    # A file per course is not proof of a usable multi-model forecast. Require
+    # at least five of six core models, each with >=9 daytime hourly rows,
+    # for every course on the current forecast date. Reject incomplete candidates
+    # before touching the previous published cache.
+    insufficient = []
+    for name, entry in cache["courses"].items():
+        rows_by_model = entry.get("dates", {}).get(today_key, {}).get("modelRows", {})
+        available = [label for label, _ in MODELS
+                     if len(rows_by_model.get(label, [])) >= 9]
+        if len(available) < 5:
+            insufficient.append(f"{name}={len(available)}/6")
+    if insufficient:
+        raise RuntimeError(
+            "Refusing to publish incomplete forecast cache: fewer than 5/6 core "
+            "models with at least 9 daytime hours for "
+            + ", ".join(insufficient[:12])
+            + (f"; and {len(insufficient)-12} more courses" if len(insufficient) > 12 else "")
+        )
+
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(cache, ensure_ascii=False, separators=(",", ":")),
                       encoding="utf-8")
     aifs_status = "refreshed" if refresh_aifs and aifs_success == len(courses) else "reused"
-    print(f"Forecast cache written: {usable}/{len(courses)} courses have today's forecast; "
-          f"AIFS={aifs_status} ({cache['model_generated_at'].get('ECMWF AIFS', 'not yet available')}); "
-          f"{len(cache['errors'])} errors; generated_at={cache['generated_at']}")
-    if len(cache["courses"]) != 57:
-        raise RuntimeError(f"Cache has only {len(cache['courses'])}/57 courses")
+    print(f"Forecast cache written: {len(cache['courses'])}/{len(courses)} courses; "
+          f"minimum core-model coverage=5/6; AIFS={aifs_status} "
+          f"({cache['model_generated_at'].get('ECMWF AIFS', 'not yet available')}); "
+          f"{len(cache['errors'])} errors; generated_at={generated_at}")
 
 if __name__ == "__main__":
     main()
