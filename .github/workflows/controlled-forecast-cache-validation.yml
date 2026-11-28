@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/build_forecast_cache.py'
+      - 'scripts/audit_forecast_cache.py'
       - 'v32.2-preview.html'
       - 'requirements.txt'
       - '.github/workflows/controlled-forecast-cache-validation.yml'
@@ -31,6 +32,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Build live 57-course forecast cache (no publishing)
         run: python scripts/build_forecast_cache.py
+      - name: Run detailed forecast cache audit
+        run: python scripts/audit_forecast_cache.py
       - name: Summarize model coverage
         run: |
           python - <<'PY'
