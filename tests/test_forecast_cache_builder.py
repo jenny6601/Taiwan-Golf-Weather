@@ -9,8 +9,14 @@ import build_forecast_cache as builder
 
 class CoreModelCoverageTests(unittest.TestCase):
     def make_courses(self, available_models, row_count=13, count=57):
-        rows = {name: [{"time": f"{hour:02d}:00"} for hour in range(6, 6 + row_count)]
-                for name in available_models}
+        rows = {
+            name: [{
+                "time": f"{hour:02d}:00", "temp": 22.0, "feel": 22.0,
+                "mm": 0.0, "wind": 3.0, "dir": 180.0,
+                "rh": 60.0, "code": 1,
+            } for hour in range(6, 6 + row_count)]
+            for name in available_models
+        }
         return {
             f"course-{i:02d}": {
                 "dates": {"2026-11-29": {"modelRows": rows}}
@@ -54,6 +60,17 @@ class CoreModelCoverageTests(unittest.TestCase):
             entry["dates"]["2026-11-29"]["modelRows"]["Canada GEM"] = [
                 {"time": f"{hour:02d}:00"} for hour in range(6, 14)
             ]
+        with self.assertRaisesRegex(RuntimeError, "fewer than 5/6"):
+            builder.validate_core_model_coverage(courses, "2026-11-29")
+
+    def test_rejects_nine_rows_with_empty_core_values(self):
+        courses = self.make_courses([
+            "ECMWF IFS", "NOAA GFS", "DWD ICON", "JMA GSM", "Canada GEM"
+        ])
+        for entry in courses.values():
+            rows = entry["dates"]["2026-11-29"]["modelRows"]["Canada GEM"]
+            for row in rows:
+                row["temp"] = None
         with self.assertRaisesRegex(RuntimeError, "fewer than 5/6"):
             builder.validate_core_model_coverage(courses, "2026-11-29")
 
