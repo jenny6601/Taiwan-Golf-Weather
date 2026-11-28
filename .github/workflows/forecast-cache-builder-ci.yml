@@ -2,7 +2,7 @@ name: Forecast cache builder safety tests
 
 on:
   push:
-    branches: [fix/forecast-cache-rate-limit-20261129]
+    branches: [integration/forecast-cache-quality-gate]
   pull_request:
     branches: [main]
     paths:
