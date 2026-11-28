@@ -57,6 +57,17 @@ def wait_for_request_slot():
         _LAST_REQUEST_AT = time.monotonic()
 
 
+CORE_VALID_FIELDS = ("temp", "mm", "wind", "rh", "code")
+
+
+def valid_day_rows(rows):
+    return [
+        row for row in rows
+        if isinstance(row, dict)
+        and all(row.get(field) is not None for field in CORE_VALID_FIELDS)
+    ]
+
+
 def validate_core_model_coverage(courses, forecast_date):
     if len(courses) != 57:
         raise RuntimeError(f"Cache has only {len(courses)}/57 courses; refusing to publish")
@@ -64,8 +75,10 @@ def validate_core_model_coverage(courses, forecast_date):
     coverage = {}
     for name, entry in courses.items():
         rows_by_model = entry.get("dates", {}).get(forecast_date, {}).get("modelRows", {})
-        available = [label for label, _ in MODELS
-                     if len(rows_by_model.get(label, [])) >= 9]
+        available = [
+            label for label, _ in MODELS
+            if len(valid_day_rows(rows_by_model.get(label, []))) >= 9
+        ]
         coverage[name] = available
         if len(available) < 5:
             insufficient.append(f"{name}={len(available)}/6")
