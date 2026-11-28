@@ -24,6 +24,17 @@ class CoreModelCoverageTests(unittest.TestCase):
             for i in range(count)
         }
 
+    def test_hourly_parser_drops_all_null_model_horizon_rows(self):
+        hourly = {
+            "time": ["2026-11-29T06:00"],
+            "temperature_2m": [None], "apparent_temperature": [None],
+            "precipitation": [None], "precipitation_probability": [None],
+            "weather_code": [None], "wind_speed_10m": [None],
+            "wind_gusts_10m": [None], "wind_direction_10m": [None],
+            "relative_humidity_2m": [None], "cloud_cover": [None], "uv_index": [None],
+        }
+        self.assertEqual(builder.rows_by_date_from_hourly(hourly), {})
+
     def test_normalizes_multi_location_payload(self):
         one = {"hourly": {"time": ["2026-11-29T06:00"]}}
         self.assertEqual(builder.normalize_multi_location_payload(one, 1), [one])
