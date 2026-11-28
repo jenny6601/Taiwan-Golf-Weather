@@ -1,0 +1,65 @@
+name: Controlled live forecast cache validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/build_forecast_cache.py'
+      - 'scripts/audit_forecast_cache.py'
+      - 'v32.2-preview.html'
+      - 'requirements.txt'
+      - '.github/workflows/controlled-forecast-cache-validation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controlled-forecast-cache-validation-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Build live 57-course forecast cache (no publishing)
+        run: python scripts/build_forecast_cache.py
+      - name: Run detailed forecast cache audit
+        run: python scripts/audit_forecast_cache.py
+      - name: Summarize model coverage
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path('data/forecast_cache.json')
+          data = json.loads(p.read_text(encoding='utf-8'))
+          courses = data['courses']
+          today = __import__('datetime').datetime.now(
+              __import__('datetime').timezone(__import__('datetime').timedelta(hours=8))
+          ).date().isoformat()
+          counts = []
+          for name, entry in courses.items():
+              rows = entry.get('dates', {}).get(today, {}).get('modelRows', {})
+              counts.append(sum(len(rows.get(model, [])) >= 9 for model in data['model_names']))
+          print(f"Courses: {len(courses)}/57")
+          print(f"Courses meeting >=5/6 model gate: {sum(n >= 5 for n in counts)}/57")
+          print(f"Minimum model coverage: {min(counts) if counts else 0}/6")
+          print(f"Recorded errors: {len(data.get('errors', []))}")
+          if len(courses) != 57 or any(n < 5 for n in counts):
+              raise SystemExit('Live cache coverage audit failed')
+          PY
+      - name: Preserve validation cache as artifact (never publish)
+        uses: actions/upload-artifact@v4
+        with:
+          name: controlled-forecast-cache-${{ github.sha }}
+          path: data/forecast_cache.json
+          if-no-files-found: error
+          retention-days: 3
