@@ -18,6 +18,16 @@ class CoreModelCoverageTests(unittest.TestCase):
             for i in range(count)
         }
 
+    def test_normalizes_multi_location_payload(self):
+        one = {"hourly": {"time": ["2026-11-29T06:00"]}}
+        self.assertEqual(builder.normalize_multi_location_payload(one, 1), [one])
+        two = [one, one]
+        self.assertEqual(builder.normalize_multi_location_payload(two, 2), two)
+
+    def test_rejects_incomplete_multi_location_payload(self):
+        with self.assertRaisesRegex(RuntimeError, "expected 2, got 1"):
+            builder.normalize_multi_location_payload([{"hourly": {}}], 2)
+
     def test_builder_completion_summary_uses_defined_timestamp(self):
         source = inspect.getsource(builder.main)
         self.assertIn("generated_at={now_iso}", source)
