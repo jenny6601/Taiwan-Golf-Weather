@@ -76,7 +76,6 @@ jobs:
           git commit -m "Publish validated six-model forecast cache"
           git push origin HEAD:main
       - name: Preserve validated cache artifact
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: validated-nationwide-forecast-cache-${{ github.run_id }}
