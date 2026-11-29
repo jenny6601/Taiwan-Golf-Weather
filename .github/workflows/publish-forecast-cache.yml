@@ -1,0 +1,85 @@
+name: Publish validated nationwide forecast cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build_forecast_cache.py'
+      - 'scripts/audit_forecast_cache.py'
+      - '.github/workflows/publish-forecast-cache.yml'
+  schedule:
+    - cron: "5 * * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nationwide-forecast-cache
+  cancel-in-progress: false
+
+jobs:
+  build-audit-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install builder dependency
+        run: pip install requests
+      - name: Record previous published cache
+        run: |
+          if git cat-file -e HEAD:data/forecast_cache.json 2>/dev/null; then
+            git show HEAD:data/forecast_cache.json > "$RUNNER_TEMP/previous-forecast-cache.json"
+            echo "PREVIOUS_CACHE_EXISTS=true" >> "$GITHUB_ENV"
+          else
+            echo "PREVIOUS_CACHE_EXISTS=false" >> "$GITHUB_ENV"
+          fi
+      - name: Build six-model cache with publication quality gate
+        run: python scripts/build_forecast_cache.py
+      - name: Run detailed cache audit
+        run: python scripts/audit_forecast_cache.py
+      - name: Reject non-newer cache snapshots
+        run: |
+          python - <<'PY'
+          import json, os
+          from datetime import datetime
+          from pathlib import Path
+
+          candidate = json.loads(Path("data/forecast_cache.json").read_text(encoding="utf-8"))
+          new_time = datetime.fromisoformat(candidate["generated_at"].replace("Z", "+00:00"))
+          if os.environ.get("PREVIOUS_CACHE_EXISTS") == "true":
+              previous = json.loads(Path(os.environ["RUNNER_TEMP"], "previous-forecast-cache.json").read_text(encoding="utf-8"))
+              old_time = datetime.fromisoformat(previous["generated_at"].replace("Z", "+00:00"))
+              if new_time.tzinfo is None or old_time.tzinfo is None:
+                  raise SystemExit("Cache timestamps must be timezone-aware")
+              if new_time <= old_time:
+                  raise SystemExit(f"Refusing non-newer cache: candidate={new_time.isoformat()} existing={old_time.isoformat()}")
+          print(f"Monotonic cache check PASS: {new_time.isoformat()}")
+          PY
+      - name: Commit and publish only the validated newer cache
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/forecast_cache.json
+          if git diff --cached --quiet; then
+            echo "No cache change to publish"
+            exit 0
+          fi
+          git commit -m "Publish validated six-model forecast cache"
+          git push origin HEAD:main
+      - name: Preserve validated cache artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-nationwide-forecast-cache-${{ github.run_id }}
+          path: data/forecast_cache.json
+          if-no-files-found: warn
+          retention-days: 3
