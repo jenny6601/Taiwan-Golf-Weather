@@ -1,0 +1,30 @@
+name: Forecast cache builder safety tests
+
+on:
+  push:
+    branches: [integration/forecast-cache-quality-gate]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/build_forecast_cache.py'
+      - 'tests/test_forecast_cache_builder.py'
+      - '.github/workflows/forecast-cache-builder-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cache-builder-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install builder dependency
+        run: pip install requests
+      - name: Validate Python syntax
+        run: python -m py_compile scripts/build_forecast_cache.py tests/test_forecast_cache_builder.py
+      - name: Run cache quality-gate tests
+        run: python -m unittest discover -s tests -v
