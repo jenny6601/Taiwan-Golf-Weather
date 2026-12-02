@@ -115,6 +115,7 @@ jobs:
             exit 0
           fi
           SNAPSHOT_AT=$(python -c 'import json; print(json.load(open("source/data/live_observations.json", encoding="utf-8"))["generated_at"])')
+          export SNAPSHOT_AT
           PAYLOAD=$(python -c 'import json,os; print(json.dumps({"event_type":"cwa_observation_snapshot_published","client_payload":{"generated_at":os.environ["SNAPSHOT_AT"]}}))')
           curl --fail-with-body --silent --show-error \
             -X POST \
