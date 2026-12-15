@@ -278,8 +278,11 @@ def main():
                 "limitations": ["no_native_precipitation_probability", "no_native_wind_gusts", "no_uv_index"],
             }
         },
+        # Preserve only timestamps from the last successful full-course
+        # refresh. Never stamp a model as fresh before its API fetch succeeds.
         "model_generated_at": {
-            label: now_iso for label, model in MODELS if model != AIFS_MODEL_ID
+            label: stamp for label, stamp in previous_model_times.items()
+            if label in {name for name, _ in MODELS}
         },
         "courses": {},
         "errors": [],
@@ -352,12 +355,48 @@ def main():
                     )
                     entry["dates"][date]["modelRows"][result_label] = rows
 
-    if refresh_aifs and aifs_success == len(courses):
-        cache["model_generated_at"]["ECMWF AIFS"] = now_iso
-    elif refresh_aifs:
-        cache["errors"].append(f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} courses; previous AIFS data retained where available")
-
     today_key = today.isoformat()
+
+    # Update a model's generation timestamp only when all 57 courses have
+    # at least nine complete daytime rows for today's forecast. A partial
+    # refresh may update some course rows, but must not make the model-wide
+    # freshness timestamp look newer than its weakest course.
+    for label, _model in MODELS:
+        if label == AIFS_MODEL_ID:
+            continue
+        successful_courses = sum(
+            len(valid_day_rows(
+                cache["courses"].get(course["name"], {})
+                .get("dates", {}).get(today_key, {})
+                .get("modelRows", {}).get(label, [])
+            )) >= 9
+            for course in courses
+        )
+        if successful_courses == len(courses):
+            cache["model_generated_at"][label] = now_iso
+        else:
+            cache["errors"].append(
+                f"{label} refresh incomplete: {successful_courses}/{len(courses)} courses; "
+                "previous model timestamp retained"
+            )
+
+    if refresh_aifs:
+        aifs_valid_courses = sum(
+            len(valid_day_rows(
+                cache["courses"].get(course["name"], {})
+                .get("dates", {}).get(today_key, {})
+                .get("modelRows", {}).get("ECMWF AIFS", [])
+            )) >= 9
+            for course in courses
+        )
+        if aifs_valid_courses == len(courses):
+            cache["model_generated_at"]["ECMWF AIFS"] = now_iso
+        else:
+            cache["errors"].append(
+                f"ECMWF AIFS refresh incomplete: {aifs_valid_courses}/{len(courses)} "
+                "courses; previous model timestamp retained"
+            )
+
     coverage = validate_core_model_coverage(cache["courses"], today_key)
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
