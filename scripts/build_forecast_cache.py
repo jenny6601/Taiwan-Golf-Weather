@@ -358,7 +358,12 @@ def main():
                     continue
 
                 result_label, date_rows = result
-                if result_label == "ECMWF AIFS":
+                if (
+                    result_label == "ECMWF AIFS"
+                    and len(valid_day_rows(date_rows.get(today_key, []))) >= 9
+                ):
+                    # Count only newly fetched valid AIFS rows; cached rows
+                    # preserved from the previous cycle must not prove freshness.
                     aifs_success += 1
                 for date, rows in date_rows.items():
                     entry["dates"].setdefault(
@@ -387,15 +392,12 @@ def main():
             )
 
     if refresh_aifs:
-        aifs_valid_courses = count_fully_covered_courses(
-            cache["courses"], today_key, "ECMWF AIFS"
-        )
-        if aifs_valid_courses == len(courses):
+        if aifs_success == len(courses):
             cache["model_generated_at"]["ECMWF AIFS"] = now_iso
         else:
             cache["errors"].append(
-                f"ECMWF AIFS refresh incomplete: {aifs_valid_courses}/{len(courses)} "
-                "courses; previous model timestamp retained"
+                f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} "
+                "courses with nine complete daytime rows; previous model timestamp retained"
             )
 
     coverage = validate_core_model_coverage(cache["courses"], today_key)
