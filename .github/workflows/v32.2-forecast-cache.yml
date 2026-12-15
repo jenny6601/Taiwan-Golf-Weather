@@ -1,66 +1,41 @@
-name: V32.2 Forecast Cache Builder
+name: V32.2 Forecast Cache Builder (validation only)
 
+# The validated publisher is the sole scheduled writer of
+# data/forecast_cache.json. This legacy workflow is intentionally read-only
+# to prevent two independent schedules racing to publish the same file.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/v32.2-forecast-cache.yml'
-      - 'scripts/build_forecast_cache.py'
-  schedule:
-    - cron: "27 * * * *"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: v32-2-forecast-cache
+  group: v32-2-forecast-cache-validation
   cancel-in-progress: false
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout V32.2 preview
+      - name: Checkout source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Build 57-course, six-model forecast cache
+      - name: Build 57-course, six-model forecast cache (no publishing)
         run: python scripts/build_forecast_cache.py
-      - name: Publish forecast cache
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/forecast_cache.json
-          if git diff --cached --quiet; then
-            echo "Forecast cache unchanged."
-            exit 0
-          fi
-          git commit -m "Update V32.2 nationwide forecast cache"
-          # Other publishers also write to main. Rebase this generated cache
-          # commit on the latest remote main and retry a normal fast-forward push.
-          # Never force-push main; abort safely if a true file conflict occurs.
-          for attempt in 1 2 3; do
-            echo "Publish attempt ${attempt}/3"
-            git fetch origin main
-            if ! git rebase origin/main; then
-              git rebase --abort || true
-              echo "Rebase conflict detected; refusing to overwrite remote main."
-              exit 1
-            fi
-            if git push origin HEAD:main; then
-              echo "Forecast cache published successfully."
-              exit 0
-            fi
-            echo "Remote main moved during push; retrying after fetch/rebase."
-            sleep 2
-          done
-          echo "Unable to publish forecast cache after 3 safe attempts."
-          exit 1
+      - name: Audit generated cache (no publishing)
+        run: python scripts/audit_forecast_cache.py
+      - name: Preserve validation output
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-only-forecast-cache-validation-${{ github.run_id }}
+          path: data/forecast_cache.json
+          if-no-files-found: error
+          retention-days: 3
