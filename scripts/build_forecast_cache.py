@@ -68,6 +68,24 @@ def valid_day_rows(rows):
     ]
 
 
+def choose_model_generated_at(previous_stamp, candidate_stamp, successful_courses, expected_courses):
+    """Advance model freshness only after a complete successful course refresh."""
+    if expected_courses > 0 and successful_courses == expected_courses:
+        return candidate_stamp
+    return previous_stamp
+
+
+def count_fully_covered_courses(courses, forecast_date, model_label):
+    """Count courses with at least nine complete daytime rows for one model."""
+    return sum(
+        len(valid_day_rows(
+            entry.get("dates", {}).get(forecast_date, {})
+            .get("modelRows", {}).get(model_label, [])
+        )) >= 9
+        for entry in courses.values()
+    )
+
+
 def validate_core_model_coverage(courses, forecast_date):
     if len(courses) != 57:
         raise RuntimeError(f"Cache has only {len(courses)}/57 courses; refusing to publish")
@@ -278,8 +296,11 @@ def main():
                 "limitations": ["no_native_precipitation_probability", "no_native_wind_gusts", "no_uv_index"],
             }
         },
+        # Preserve only timestamps from the last successful full-course
+        # refresh. Never stamp a model as fresh before its API fetch succeeds.
         "model_generated_at": {
-            label: now_iso for label, model in MODELS if model != AIFS_MODEL_ID
+            label: stamp for label, stamp in previous_model_times.items()
+            if label in {name for name, _ in MODELS}
         },
         "courses": {},
         "errors": [],
@@ -344,7 +365,12 @@ def main():
                     continue
 
                 result_label, date_rows = result
-                if result_label == "ECMWF AIFS":
+                if (
+                    result_label == "ECMWF AIFS"
+                    and len(valid_day_rows(date_rows.get(today_key, []))) >= 9
+                ):
+                    # Count only newly fetched valid AIFS rows; cached rows
+                    # preserved from the previous cycle must not prove freshness.
                     aifs_success += 1
                 for date, rows in date_rows.items():
                     entry["dates"].setdefault(
@@ -352,12 +378,43 @@ def main():
                     )
                     entry["dates"][date]["modelRows"][result_label] = rows
 
-    if refresh_aifs and aifs_success == len(courses):
-        cache["model_generated_at"]["ECMWF AIFS"] = now_iso
-    elif refresh_aifs:
-        cache["errors"].append(f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} courses; previous AIFS data retained where available")
-
     today_key = today.isoformat()
+
+    # Update a model's generation timestamp only when all 57 courses have
+    # at least nine complete daytime rows for today's forecast. A partial
+    # refresh may update some course rows, but must not make the model-wide
+    # freshness timestamp look newer than its weakest course.
+    for label, _model in MODELS:
+        if _model == AIFS_MODEL_ID:
+            continue
+        successful_courses = count_fully_covered_courses(
+            cache["courses"], today_key, label
+        )
+        updated_stamp = choose_model_generated_at(
+            cache["model_generated_at"].get(label), now_iso,
+            successful_courses, len(courses)
+        )
+        if updated_stamp == now_iso:
+            cache["model_generated_at"][label] = updated_stamp
+        else:
+            cache["errors"].append(
+                f"{label} refresh incomplete: {successful_courses}/{len(courses)} courses; "
+                "previous model timestamp retained"
+            )
+
+    if refresh_aifs:
+        updated_stamp = choose_model_generated_at(
+            cache["model_generated_at"].get("ECMWF AIFS"), now_iso,
+            aifs_success, len(courses)
+        )
+        if updated_stamp == now_iso:
+            cache["model_generated_at"]["ECMWF AIFS"] = updated_stamp
+        else:
+            cache["errors"].append(
+                f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} "
+                "courses with nine complete daytime rows; previous model timestamp retained"
+            )
+
     coverage = validate_core_model_coverage(cache["courses"], today_key)
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
