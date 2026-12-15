@@ -33,6 +33,30 @@ def make_courses(count=57, row_count=13, complete=True):
 
 
 class ModelFreshnessCoverageTests(unittest.TestCase):
+    def test_timestamp_advances_only_after_all_courses_succeed(self):
+        self.assertEqual(
+            builder.choose_model_generated_at(
+                "2026-12-15T01:00:00+00:00",
+                "2026-12-15T04:00:00+00:00",
+                57, 57,
+            ),
+            "2026-12-15T04:00:00+00:00",
+        )
+
+    def test_partial_refresh_preserves_previous_timestamp(self):
+        previous = "2026-12-15T01:00:00+00:00"
+        self.assertEqual(
+            builder.choose_model_generated_at(
+                previous, "2026-12-15T04:00:00+00:00", 56, 57
+            ),
+            previous,
+        )
+
+    def test_zero_course_refresh_does_not_create_fresh_timestamp(self):
+        self.assertIsNone(
+            builder.choose_model_generated_at(None, "2026-12-15T04:00:00+00:00", 0, 57)
+        )
+
     def test_all_57_courses_with_nine_complete_hours_are_covered(self):
         courses = make_courses(row_count=9)
         self.assertEqual(
