@@ -68,6 +68,13 @@ def valid_day_rows(rows):
     ]
 
 
+def choose_model_generated_at(previous_stamp, candidate_stamp, successful_courses, expected_courses):
+    """Advance model freshness only after a complete successful course refresh."""
+    if expected_courses > 0 and successful_courses == expected_courses:
+        return candidate_stamp
+    return previous_stamp
+
+
 def count_fully_covered_courses(courses, forecast_date, model_label):
     """Count courses with at least nine complete daytime rows for one model."""
     return sum(
@@ -383,8 +390,12 @@ def main():
         successful_courses = count_fully_covered_courses(
             cache["courses"], today_key, label
         )
-        if successful_courses == len(courses):
-            cache["model_generated_at"][label] = now_iso
+        updated_stamp = choose_model_generated_at(
+            cache["model_generated_at"].get(label), now_iso,
+            successful_courses, len(courses)
+        )
+        if updated_stamp == now_iso:
+            cache["model_generated_at"][label] = updated_stamp
         else:
             cache["errors"].append(
                 f"{label} refresh incomplete: {successful_courses}/{len(courses)} courses; "
@@ -392,8 +403,12 @@ def main():
             )
 
     if refresh_aifs:
-        if aifs_success == len(courses):
-            cache["model_generated_at"]["ECMWF AIFS"] = now_iso
+        updated_stamp = choose_model_generated_at(
+            cache["model_generated_at"].get("ECMWF AIFS"), now_iso,
+            aifs_success, len(courses)
+        )
+        if updated_stamp == now_iso:
+            cache["model_generated_at"]["ECMWF AIFS"] = updated_stamp
         else:
             cache["errors"].append(
                 f"ECMWF AIFS refresh incomplete: {aifs_success}/{len(courses)} "
