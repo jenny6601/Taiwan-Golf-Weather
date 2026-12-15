@@ -362,7 +362,7 @@ def main():
     # refresh may update some course rows, but must not make the model-wide
     # freshness timestamp look newer than its weakest course.
     for label, _model in MODELS:
-        if label == AIFS_MODEL_ID:
+        if _model == AIFS_MODEL_ID:
             continue
         successful_courses = sum(
             len(valid_day_rows(
