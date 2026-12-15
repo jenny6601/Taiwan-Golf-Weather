@@ -68,6 +68,17 @@ def valid_day_rows(rows):
     ]
 
 
+def count_fully_covered_courses(courses, forecast_date, model_label):
+    """Count courses with at least nine complete daytime rows for one model."""
+    return sum(
+        len(valid_day_rows(
+            entry.get("dates", {}).get(forecast_date, {})
+            .get("modelRows", {}).get(model_label, [])
+        )) >= 9
+        for entry in courses.values()
+    )
+
+
 def validate_core_model_coverage(courses, forecast_date):
     if len(courses) != 57:
         raise RuntimeError(f"Cache has only {len(courses)}/57 courses; refusing to publish")
@@ -364,13 +375,8 @@ def main():
     for label, _model in MODELS:
         if _model == AIFS_MODEL_ID:
             continue
-        successful_courses = sum(
-            len(valid_day_rows(
-                cache["courses"].get(course["name"], {})
-                .get("dates", {}).get(today_key, {})
-                .get("modelRows", {}).get(label, [])
-            )) >= 9
-            for course in courses
+        successful_courses = count_fully_covered_courses(
+            cache["courses"], today_key, label
         )
         if successful_courses == len(courses):
             cache["model_generated_at"][label] = now_iso
@@ -381,13 +387,8 @@ def main():
             )
 
     if refresh_aifs:
-        aifs_valid_courses = sum(
-            len(valid_day_rows(
-                cache["courses"].get(course["name"], {})
-                .get("dates", {}).get(today_key, {})
-                .get("modelRows", {}).get("ECMWF AIFS", [])
-            )) >= 9
-            for course in courses
+        aifs_valid_courses = count_fully_covered_courses(
+            cache["courses"], today_key, "ECMWF AIFS"
         )
         if aifs_valid_courses == len(courses):
             cache["model_generated_at"]["ECMWF AIFS"] = now_iso
